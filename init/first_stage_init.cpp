@@ -116,6 +116,17 @@ void FreeRamdisk(DIR* dir, dev_t dev) {
     }
 }
 
+static bool BootOptionEquals(const std::string& bootconfig, const std::string& key,
+                             const std::string& expected) {
+    std::string value;
+    return (fs_mgr::GetBootconfigFromString(bootconfig, key, &value) ||
+            fs_mgr::GetKernelCmdline(key, &value)) && value == expected;
+}
+
+static bool ReadMiscAfterModules(const std::string& bootconfig) {
+    return BootOptionEquals(bootconfig, "androidboot.recovery_mode_from_misc", "after_modules");
+}
+
 bool ForceNormalBoot(const std::string& cmdline, const std::string& bootconfig) {
     if (bootconfig.find("androidboot.force_normal_boot = \"1\"") != std::string::npos ||
         cmdline.find("androidboot.force_normal_boot=1") != std::string::npos) {
@@ -125,7 +136,11 @@ bool ForceNormalBoot(const std::string& cmdline, const std::string& bootconfig) 
     const bool recovery_mode_from_misc =
             bootconfig.find("androidboot.recovery_mode_from_misc = \"1\"") != std::string::npos ||
             cmdline.find("androidboot.recovery_mode_from_misc=1") != std::string::npos;
-    if (!recovery_mode_from_misc) {
+    const bool after_modules = ReadMiscAfterModules(bootconfig);
+    if (!recovery_mode_from_misc && !after_modules) {
+        return false;
+    }
+    if (after_modules && BootOptionEquals(bootconfig, "androidboot.mode", "recovery")) {
         return false;
     }
 
@@ -336,10 +351,14 @@ static bool IsChargerMode(const std::string& cmdline, const std::string& bootcon
            cmdline.find("androidboot.mode=charger") != std::string::npos;
 }
 
-static BootMode GetBootMode(const std::string& cmdline, const std::string& bootconfig) {
+static BootMode GetModuleBootMode(const std::string& cmdline, const std::string& bootconfig) {
     if (IsChargerMode(cmdline, bootconfig))
         return BootMode::CHARGER_MODE;
-    else if (IsRecoveryMode() && !ForceNormalBoot(cmdline, bootconfig))
+    // Storage may itself be modular. These devices share modules.load with recovery
+    // and read the bootloader message at the root switch, after loading that list.
+    if (ReadMiscAfterModules(bootconfig))
+        return BootMode::NORMAL_MODE;
+    if (IsRecoveryMode() && !ForceNormalBoot(cmdline, bootconfig))
         return BootMode::RECOVERY_MODE;
 
     return BootMode::NORMAL_MODE;
@@ -488,7 +507,7 @@ int FirstStageMain(int argc, char** argv) {
 
     boot_clock::time_point module_start_time = boot_clock::now();
     int module_count = 0;
-    BootMode boot_mode = GetBootMode(cmdline, bootconfig);
+    BootMode boot_mode = GetModuleBootMode(cmdline, bootconfig);
     if (!LoadKernelModules(boot_mode, want_console, want_parallel_mode, want_parallel_test,
                            module_count)) {
         if (want_console != FirstStageConsoleParam::DISABLED) {
