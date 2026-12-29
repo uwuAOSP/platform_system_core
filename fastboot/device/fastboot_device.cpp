@@ -183,6 +183,29 @@ bool FastbootDevice::HandleData(bool read, std::vector<char>* data) {
 }
 
 bool FastbootDevice::HandleData(bool read, char* data, uint64_t size) {
+    if (read && size > 0) {
+        constexpr uint64_t kChunkBytes = 4 * 1024 * 1024;
+        uint64_t done = 0;
+        int last_pct = -1;
+        LOG(INFO) << "[FBD] DOWNLOAD 0 " << size;
+        while (done < size) {
+            const uint64_t want = std::min(kChunkBytes, size - done);
+            auto got = this->get_transport()->Read(data + done, want);
+            if (got <= 0) {
+                LOG(ERROR) << "read from transport failed at " << done << "/" << size;
+                LOG(INFO) << "[FBD] FAIL Download failed";
+                return false;
+            }
+            done += static_cast<uint64_t>(got);
+            const int pct = static_cast<int>((done * 100ULL) / size);
+            if (pct >= last_pct + 2 || done == size) {
+                last_pct = pct;
+                LOG(INFO) << "[FBD] DOWNLOAD " << done << " " << size;
+            }
+        }
+        return true;
+    }
+
     auto read_write_data_size = read ? this->get_transport()->Read(data, size)
                                      : this->get_transport()->Write(data, size);
     if (read_write_data_size == -1) {

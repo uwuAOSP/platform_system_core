@@ -239,8 +239,10 @@ bool EraseHandler(FastbootDevice* device, const std::vector<std::string>& args) 
 
     PartitionHandle handle;
     if (!OpenPartition(device, partition_name, &handle)) {
+        LOG(INFO) << "[FBD] FAIL Partition " << partition_name << " not found";
         return device->WriteStatus(FastbootResult::FAIL, "Partition doesn't exist");
     }
+    LOG(INFO) << "[FBD] ERASE_START " << partition_name;
     if (wipe_block_device(handle.fd(), get_block_device_size(handle.fd())) == 0) {
         //Perform oem PostWipeData if Android userdata partition has been erased
         bool support_oem_postwipedata = false;
@@ -249,6 +251,7 @@ bool EraseHandler(FastbootDevice* device, const std::vector<std::string>& args) 
             support_oem_postwipedata = OemPostWipeData(device);
         }
 
+        LOG(INFO) << "[FBD] ERASE_DONE " << partition_name;
         if (!support_oem_postwipedata) {
             return device->WriteStatus(FastbootResult::OKAY, "Erasing succeeded");
         } else {
@@ -256,6 +259,7 @@ bool EraseHandler(FastbootDevice* device, const std::vector<std::string>& args) 
             return true;
         }
     }
+    LOG(INFO) << "[FBD] FAIL Erasing " << partition_name << " failed";
     return device->WriteStatus(FastbootResult::FAIL, "Erasing failed");
 }
 
@@ -618,14 +622,17 @@ bool FlashHandler(FastbootDevice* device, const std::vector<std::string>& args) 
         CancelPartitionSnapshot(device, partition_name);
     }
 
+    LOG(INFO) << "[FBD] FLASH_START " << partition_name << " " << device->download_data().size();
     int ret = Flash(device, partition_name);
     if (ret < 0) {
+        LOG(INFO) << "[FBD] FAIL Flash " << partition_name << ": " << strerror(-ret);
         return device->WriteStatus(FastbootResult::FAIL, strerror(-ret));
     }
     if (partition_name == "userdata") {
         PostWipeData();
     }
 
+    LOG(INFO) << "[FBD] FLASH_DONE " << partition_name;
     return device->WriteStatus(FastbootResult::OKAY, "Flashing succeeded");
 }
 
